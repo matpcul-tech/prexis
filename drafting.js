@@ -11,6 +11,9 @@
    - runChecks(drawing, step): every check computed from the drawing data.
      Nothing is guessed: a check passes only when the numbers say so.
    - stats(drawing), previewSVG(drawing), compact(drawing).
+   - readGlbSubmission(bytes), runGlbChecks(glb, step), glbStats(glb): the
+     same contract for asset steps, which bring back a .glb finished in
+     Sovereign Asset instead of an .sdraft drawing.
 
    The drawing is data from outside Prexis. It is parsed with JSON.parse,
    never evaluated, and the preview escapes every string it prints. */
@@ -625,6 +628,335 @@
     };
   }
 
+  /* ---------- GLB: asset steps ----------
+
+     An asset step (type "draft", kind "asset") brings back a .glb from
+     Sovereign Asset or the editor's ASSET space. Binary glTF is a 12 byte
+     header, a JSON chunk and usually a BIN chunk. Every check reads the
+     JSON; image sizes read the first bytes of each image in BIN. The file
+     itself is never kept: only the check results and a stats line are. */
+
+  var GLB_MAGIC = 0x46546C67, GLB_JSON = 0x4E4F534A, GLB_BIN = 0x004E4942;
+
+  function u8Of(buf) {
+    if (buf && buf.buffer && buf.byteLength != null && typeof buf.subarray === "function") return buf; // Uint8Array or Node Buffer
+    return new Uint8Array(buf);
+  }
+
+  function utf8Of(u8) {
+    if (typeof TextDecoder !== "undefined") return new TextDecoder().decode(u8);
+    return Buffer.from(u8).toString("utf8");
+  }
+
+  function readGlbSubmission(bytes) {
+    var b = u8Of(bytes);
+    if (b.byteLength > 64000000) throw new Error("That file is over 64 MB. Finish the model in Sovereign Asset first; a finished piece is far smaller.");
+    if (b.byteLength < 28) throw new Error("That file is too short to be a model. In Sovereign Asset press Download GLB and drop that file here.");
+    var dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    if (dv.getUint32(0, true) !== GLB_MAGIC) {
+      var head = utf8Of(b.subarray(0, Math.min(64, b.byteLength)));
+      if (/^\s*\{/.test(head)) throw new Error("That looks like a .gltf text file. This step reads the binary .glb. Export GLB and drop that file instead.");
+      throw new Error("That is not a .glb model. In Sovereign Asset press Download GLB (or Export GLB in the editor's ASSET space) and drop that file here.");
+    }
+    if (dv.getUint32(4, true) !== 2) throw new Error("This .glb is glTF version " + dv.getUint32(4, true) + "; only version 2 is read here. Export it again from Sovereign Asset.");
+    var total = Math.min(dv.getUint32(8, true), b.byteLength);
+    var off = 12, gltf = null, bin = null;
+    while (off + 8 <= total) {
+      var clen = dv.getUint32(off, true), ctype = dv.getUint32(off + 4, true);
+      if (off + 8 + clen > b.byteLength) break;
+      var body = b.subarray(off + 8, off + 8 + clen);
+      if (ctype === GLB_JSON && !gltf) {
+        try { gltf = JSON.parse(utf8Of(body)); }
+        catch (e) { throw new Error("The model data inside this .glb is damaged. Export the file again."); }
+      } else if (ctype === GLB_BIN && !bin) bin = body;
+      off += 8 + clen;
+    }
+    if (!gltf || !gltf.asset) throw new Error("No model data found in that .glb. Export the file again from Sovereign Asset.");
+    return { glb: { gltf: gltf, bin: bin }, via: "file" };
+  }
+
+  /* world transforms: column major 4x4, composed T * R * S */
+  var M4_ID = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+  function m4Mul(a, b) {
+    var o = new Array(16);
+    for (var c = 0; c < 4; c++) for (var r2 = 0; r2 < 4; r2++)
+      o[c * 4 + r2] = a[r2] * b[c * 4] + a[4 + r2] * b[c * 4 + 1] + a[8 + r2] * b[c * 4 + 2] + a[12 + r2] * b[c * 4 + 3];
+    return o;
+  }
+
+  function m4OfNode(n) {
+    if (n.matrix) return n.matrix;
+    var t = n.translation || [0, 0, 0], q = n.rotation || [0, 0, 0, 1], s = n.scale || [1, 1, 1];
+    var x = q[0], y = q[1], z = q[2], w = q[3];
+    var R = [
+      1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0,
+      2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0,
+      2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0,
+      0, 0, 0, 1];
+    for (var c = 0; c < 3; c++) for (var r2 = 0; r2 < 3; r2++) R[c * 4 + r2] *= s[c];
+    R[12] = t[0]; R[13] = t[1]; R[14] = t[2];
+    return R;
+  }
+
+  function m4Apply(m, p) {
+    return [
+      m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+      m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+      m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]];
+  }
+
+  /* fn(node, worldMatrix) over the default scene; cycles and bad indexes skipped */
+  function glbWalk(j, fn) {
+    var nodes = j.nodes || [];
+    var scene = (j.scenes || [])[j.scene != null ? j.scene : 0] || (j.scenes || [])[0] || { nodes: nodes.map(function (_, i) { return i; }) };
+    var seen = {};
+    function rec(i, M) {
+      if (seen[i] || !nodes[i]) return;
+      seen[i] = 1;
+      var n = nodes[i];
+      var W = m4Mul(M, m4OfNode(n));
+      fn(n, W);
+      (n.children || []).forEach(function (c) { rec(c, W); });
+      seen[i] = 0;
+    }
+    (scene.nodes || []).forEach(function (i) { rec(i, M4_ID); });
+  }
+
+  function primTris(j, p) {
+    if (p.mode != null && p.mode !== 4) return 0;
+    var acc = (j.accessors || [])[p.indices != null ? p.indices : (p.attributes || {}).POSITION];
+    return acc && acc.count ? Math.floor(acc.count / 3) : 0;
+  }
+
+  var LOD_RE = /_LOD[12]$/;
+
+  /* triangles over the scene; base true leaves out the _LOD1/_LOD2 copies */
+  function glbTriangles(g, base) {
+    var j = g.gltf, sum = 0;
+    glbWalk(j, function (n) {
+      if (n.mesh == null) return;
+      if (base && LOD_RE.test(String(n.name || ""))) return;
+      var m = (j.meshes || [])[n.mesh];
+      (m && m.primitives || []).forEach(function (p) { sum += primTris(j, p); });
+    });
+    if (!sum) (j.meshes || []).forEach(function (m) { (m.primitives || []).forEach(function (p) { sum += primTris(j, p); }); });
+    return sum;
+  }
+
+  /* world axis-aligned bounds of every placed mesh, from POSITION min/max */
+  function glbBounds(g) {
+    var j = g.gltf;
+    var lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], any = false;
+    glbWalk(j, function (n, W) {
+      if (n.mesh == null || LOD_RE.test(String(n.name || ""))) return;
+      var m = (j.meshes || [])[n.mesh];
+      (m && m.primitives || []).forEach(function (p) {
+        var acc = (j.accessors || [])[(p.attributes || {}).POSITION];
+        if (!acc || !acc.min || !acc.max) return;
+        for (var k = 0; k < 8; k++) {
+          var c = [k & 1 ? acc.max[0] : acc.min[0], k & 2 ? acc.max[1] : acc.min[1], k & 4 ? acc.max[2] : acc.min[2]];
+          var w = m4Apply(W, c);
+          for (var a = 0; a < 3; a++) { if (w[a] < lo[a]) lo[a] = w[a]; if (w[a] > hi[a]) hi[a] = w[a]; }
+          any = true;
+        }
+      });
+    });
+    return any ? { min: lo, max: hi, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]] } : null;
+  }
+
+  function be16(b, i) { return (b[i] << 8) | b[i + 1]; }
+  function le24(b, i) { return b[i] | (b[i + 1] << 8) | (b[i + 2] << 16); }
+
+  /* width and height from the first bytes of a PNG, JPEG or WebP */
+  function imageDims(b) {
+    if (!b || b.length < 30) return null;
+    if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47)
+      return { w: (be16(b, 16) << 16) | be16(b, 18), h: (be16(b, 20) << 16) | be16(b, 22) };
+    if (b[0] === 0xFF && b[1] === 0xD8) {
+      var i = 2;
+      while (i + 9 < b.length) {
+        if (b[i] !== 0xFF) { i++; continue; }
+        var mk = b[i + 1];
+        if (mk >= 0xC0 && mk <= 0xCF && mk !== 0xC4 && mk !== 0xC8 && mk !== 0xCC)
+          return { h: be16(b, i + 5), w: be16(b, i + 7) };
+        if (mk === 0xD8 || (mk >= 0xD0 && mk <= 0xD9)) { i += 2; continue; }
+        i += 2 + be16(b, i + 2);
+      }
+      return null;
+    }
+    if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) {
+      var four = utf8Of(b.subarray(12, 16));
+      if (four === "VP8X") return { w: le24(b, 24) + 1, h: le24(b, 27) + 1 };
+      if (four === "VP8 ") return { w: (b[26] | (b[27] << 8)) & 0x3FFF, h: (b[28] | (b[29] << 8)) & 0x3FFF };
+      if (four === "VP8L") { var n = b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24); return { w: (n & 0x3FFF) + 1, h: ((n >> 14) & 0x3FFF) + 1 }; }
+    }
+    return null;
+  }
+
+  function glbImages(g) {
+    var j = g.gltf;
+    return (j.images || []).map(function (im) {
+      var out = { mime: im.mimeType || "", w: null, h: null, name: im.name || "" };
+      if (im.bufferView != null && g.bin) {
+        var bv = (j.bufferViews || [])[im.bufferView];
+        if (bv) {
+          var d = imageDims(g.bin.subarray(bv.byteOffset || 0, (bv.byteOffset || 0) + (bv.byteLength || 0)));
+          if (d) { out.w = d.w; out.h = d.h; }
+        }
+      }
+      return out;
+    });
+  }
+
+  function fmtM(v) { return (Math.round(v * 100) / 100) + " m"; }
+  function fmtN(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+
+  function glbStats(g) {
+    var j = g.gltf;
+    var b = glbBounds(g);
+    return {
+      generator: (j.asset || {}).generator || "",
+      triangles: glbTriangles(g, true),
+      meshes: (j.meshes || []).length,
+      materials: (j.materials || []).length,
+      images: (j.images || []).length,
+      animations: (j.animations || []).length,
+      skins: (j.skins || []).length,
+      size: b ? b.size : null
+    };
+  }
+
+  function namesOf(j) { return (j.nodes || []).map(function (n) { return String(n.name || ""); }); }
+
+  function oneGlbCheck(g, c, self) {
+    var j = g.gltf;
+    var r = { label: c.label, hint: c.hint || "", pass: false, why: "" };
+    if (c.confirm) { r.pass = !!self; r.self = true; r.why = self ? "You checked this." : "Tick it under You check this part once it is true."; return r; }
+    if (c.tri) {
+      var t = glbTriangles(g, c.tri.base !== false);
+      var lo = c.tri.min == null ? 0 : c.tri.min, hi = c.tri.max == null ? Infinity : c.tri.max;
+      r.pass = t >= lo && t <= hi;
+      r.why = fmtN(t) + " triangles" + (r.pass ? "." : t < lo ? "; this needs at least " + fmtN(lo) + "." : "; the ceiling is " + fmtN(hi) + ".");
+      return r;
+    }
+    if (c.nodesNamed) {
+      var have = namesOf(j);
+      var missing = c.nodesNamed.names.filter(function (nm) { return have.indexOf(nm) < 0; });
+      var badExtra = [];
+      if (c.nodesNamed.extras) {
+        c.nodesNamed.names.forEach(function (nm) {
+          var n = (j.nodes || [])[have.indexOf(nm)];
+          if (n && !(n.extras && n.extras[c.nodesNamed.extras])) badExtra.push(nm);
+        });
+      }
+      r.pass = !missing.length && !badExtra.length;
+      if (missing.length) r.why = "No node named " + missing.join(", ") + ". Nodes here: " + (have.filter(Boolean).slice(0, 8).join(", ") || "none have names") + ".";
+      else if (badExtra.length) r.why = badExtra.join(", ") + " " + (badExtra.length === 1 ? "has" : "have") + " no extras." + c.nodesNamed.extras + " marker.";
+      else r.why = "Found " + c.nodesNamed.names.join(", ") + (c.nodesNamed.extras ? ", each with extras." + c.nodesNamed.extras : "") + ".";
+      return r;
+    }
+    if (c.nodeMatch) {
+      var re = new RegExp(c.nodeMatch.match, "i");
+      var hits = namesOf(j).filter(function (nm) { return re.test(nm); });
+      var lo2 = c.nodeMatch.min == null ? 1 : c.nodeMatch.min, hi2 = c.nodeMatch.max == null ? Infinity : c.nodeMatch.max;
+      r.pass = hits.length >= lo2 && hits.length <= hi2;
+      r.why = "Found " + hits.length + " " + (c.nodeMatch.noun || "matching nodes") + (hits.length ? " (" + hits.slice(0, 6).join(", ") + ")" : "") + (r.pass ? "." : hits.length < lo2 ? ", need at least " + lo2 + "." : ", the most allowed is " + hi2 + ".");
+      return r;
+    }
+    if (c.mats) {
+      var mats = (j.materials || []).map(function (m) { return String(m.name || ""); });
+      var lo3 = c.mats.min == null ? 1 : c.mats.min, hi3 = c.mats.max == null ? Infinity : c.mats.max;
+      r.pass = mats.length >= lo3 && mats.length <= hi3;
+      var list = mats.length ? " (" + mats.map(function (m) { return m || "unnamed"; }).slice(0, 8).join(", ") + ")" : "";
+      if (!r.pass) { r.why = mats.length + (mats.length === 1 ? " material" : " materials") + list + (mats.length < lo3 ? "; this needs at least " + lo3 + "." : "; the most allowed is " + hi3 + ". Every extra material is an extra draw call."); return r; }
+      if (c.mats.name && !mats.every(function (m) { return new RegExp(c.mats.name, "i").test(m); })) { r.pass = false; r.why = "Material " + (mats.filter(function (m) { return !new RegExp(c.mats.name, "i").test(m); })[0] || "unnamed") + " does not match " + c.mats.name + "."; return r; }
+      if (c.mats.notName && mats.some(function (m) { return new RegExp(c.mats.notName, "i").test(m); })) { r.pass = false; r.why = "A material is named " + mats.filter(function (m) { return new RegExp(c.mats.notName, "i").test(m); })[0] + "; that name is reserved and the game will not read it."; return r; }
+      r.pass = true;
+      r.why = mats.length + (mats.length === 1 ? " material" : " materials") + list + ".";
+      return r;
+    }
+    if (c.kitMask) {
+      var hit = (j.materials || []).find(function (m) {
+        return m.extras && m.extras.kitMask && m.emissiveTexture && !(m.emissiveFactor || [0, 0, 0]).some(function (v) { return v > 0; });
+      });
+      r.pass = !!hit;
+      r.why = hit ? "The kit mask is on " + (hit.name || "the material") + ": emissiveTexture with factor 0, 0, 0 and extras.kitMask." : "No material carries the kit mask (emissiveTexture with emissiveFactor 0, 0, 0 and extras.kitMask). Run the Street Empire preset in Sovereign Asset; it builds the mask.";
+      return r;
+    }
+    if (c.images) {
+      var ims = glbImages(g);
+      var lo4 = c.images.min == null ? 0 : c.images.min, hi4 = c.images.max == null ? Infinity : c.images.max;
+      var sized = ims.filter(function (im) { return im.w != null; });
+      var over = c.images.maxPx != null ? sized.filter(function (im) { return Math.max(im.w, im.h) > c.images.maxPx; }) : [];
+      var under = c.images.minPx != null ? sized.filter(function (im) { return Math.max(im.w, im.h) < c.images.minPx; }) : [];
+      var offFmt = c.images.format ? ims.filter(function (im) { return String(im.mime).toLowerCase().indexOf(c.images.format) < 0; }) : [];
+      r.pass = ims.length >= lo4 && ims.length <= hi4 && !over.length && !under.length && !offFmt.length;
+      if (ims.length < lo4) r.why = ims.length + " textures; this needs at least " + lo4 + ".";
+      else if (ims.length > hi4) r.why = ims.length + " textures; the most allowed is " + hi4 + ".";
+      else if (over.length) r.why = "A texture is " + over[0].w + " x " + over[0].h + " px; the cap is " + c.images.maxPx + " px. Pick a preset that resizes textures.";
+      else if (under.length) r.why = "A texture is " + under[0].w + " x " + under[0].h + " px; this needs at least " + c.images.minPx + " px.";
+      else if (offFmt.length) r.why = "A texture is " + (offFmt[0].mime || "an unknown format") + "; every texture should be " + c.images.format + ". Set Texture format in Settings and finish again.";
+      else r.why = ims.length + (ims.length === 1 ? " texture" : " textures") + (sized.length ? ", largest " + Math.max.apply(null, sized.map(function (im) { return Math.max(im.w, im.h); })) + " px" : "") + (c.images.format ? ", all " + c.images.format : "") + ".";
+      return r;
+    }
+    if (c.sizeM) {
+      var bb = glbBounds(g);
+      if (!bb) { r.why = "No mesh with positions found, so the model has no size."; return r; }
+      var ax = { x: 0, y: 1, height: 1, z: 2 }[c.sizeM.axis];
+      var v = ax == null ? Math.max(bb.size[0], bb.size[1], bb.size[2]) : bb.size[ax];
+      var lo5 = c.sizeM.min == null ? 0 : c.sizeM.min, hi5 = c.sizeM.max == null ? Infinity : c.sizeM.max;
+      r.pass = v >= lo5 && v <= hi5;
+      var axName = ax == null ? "longest side" : (c.sizeM.axis === "height" ? "height" : c.sizeM.axis.toUpperCase() + " size");
+      r.why = "The " + axName + " is " + fmtM(v) + (r.pass ? "." : "; it should be " + (hi5 === Infinity ? "at least " + fmtM(lo5) : lo5 + " to " + hi5 + " m") + ". Set the Size in Sovereign Asset and finish again.");
+      return r;
+    }
+    if (c.grounded) {
+      var bb2 = glbBounds(g);
+      if (!bb2) { r.why = "No mesh with positions found."; return r; }
+      var tol = c.grounded.tol == null ? 0.05 : c.grounded.tol;
+      r.pass = Math.abs(bb2.min[1]) <= tol;
+      r.why = "The lowest point sits at Y " + fmtM(bb2.min[1]) + (r.pass ? ", on the ground." : "; it should rest on Y 0. Use Sit on ground, or a preset that grounds the model.");
+      return r;
+    }
+    if (c.lods) {
+      var l1 = namesOf(j).filter(function (nm) { return /_LOD1$/.test(nm); }).length;
+      var l2 = namesOf(j).filter(function (nm) { return /_LOD2$/.test(nm); }).length;
+      var lo6 = c.lods.min == null ? 1 : c.lods.min;
+      r.pass = l1 >= lo6;
+      r.why = l1 + " mesh" + (l1 === 1 ? " has" : "es have") + " a _LOD1 copy" + (l2 ? " and " + l2 + " a _LOD2 copy" : "") + (r.pass ? "." : "; set Distance copies (LODs) to One or Two and finish again.");
+      return r;
+    }
+    if (c.skeleton != null) {
+      var sk = (j.skins || []).length > 0;
+      r.pass = sk === !!c.skeleton;
+      r.why = sk ? "The model has a skeleton (" + (j.skins || []).length + " skin" + ((j.skins || []).length === 1 ? "" : "s") + ")." : "No skeleton in the file.";
+      if (!r.pass) r.why += c.skeleton ? " This finish needs one; a model without a skeleton cannot be a character." : " There should be none.";
+      return r;
+    }
+    if (c.anims) {
+      var an = (j.animations || []).length;
+      var lo7 = c.anims.min == null ? 0 : c.anims.min, hi7 = c.anims.max == null ? Infinity : c.anims.max;
+      r.pass = an >= lo7 && an <= hi7;
+      r.why = an + (an === 1 ? " animation" : " animations") + (r.pass ? "." : an < lo7 ? "; this needs at least " + lo7 + "." : "; the most allowed is " + hi7 + ".");
+      return r;
+    }
+    if (c.generator) {
+      var gen = String((j.asset || {}).generator || "");
+      r.pass = new RegExp(c.generator, "i").test(gen);
+      r.why = gen ? "The file says it was written by " + gen + (r.pass ? "." : "; this step wants a file finished in Sovereign Draft or Sovereign Asset.") : "The file names no generator; finish and export it from Sovereign Asset.";
+      return r;
+    }
+    r.why = "Unknown check.";
+    return r;
+  }
+
+  function runGlbChecks(g, step, self) {
+    var out = [];
+    (step.checks || []).forEach(function (c) { out.push(oneGlbCheck(g, c, self && self[c.label])); });
+    return out;
+  }
+
   /* ---------- preview ---------- */
 
   function inPoly(x, y, pts) {
@@ -714,6 +1046,10 @@
     readSubmission: readSubmission,
     runChecks: runChecks,
     stats: stats,
+    readGlbSubmission: readGlbSubmission,
+    runGlbChecks: runGlbChecks,
+    glbStats: glbStats,
+    glbBounds: glbBounds,
     compact: compact,
     previewSVG: previewSVG,
     fmtFt: fmtFt,

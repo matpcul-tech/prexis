@@ -1036,6 +1036,192 @@
   function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 
   /* =================================================================
+     Security+: drills for the SY0-701 track. Ports, subnets, keys,
+     risk math, backups, RAID, uptime, identification, response order.
+     Every number is an invented example; no question is copied from
+     the exam. */
+  const PORTS = [
+    { port: 21, name: "FTP", what: "file transfer, clear text", secure: "SFTP on 22" },
+    { port: 22, name: "SSH", what: "encrypted remote shell and SFTP" },
+    { port: 23, name: "Telnet", what: "remote shell, clear text", secure: "SSH on 22" },
+    { port: 25, name: "SMTP", what: "mail between servers" },
+    { port: 53, name: "DNS", what: "name lookups" },
+    { port: 67, name: "DHCP", what: "address leases" },
+    { port: 80, name: "HTTP", what: "web, clear text", secure: "HTTPS on 443" },
+    { port: 88, name: "Kerberos", what: "domain authentication tickets" },
+    { port: 123, name: "NTP", what: "time sync" },
+    { port: 161, name: "SNMP", what: "device monitoring" },
+    { port: 389, name: "LDAP", what: "directory lookups, clear text", secure: "LDAPS on 636" },
+    { port: 443, name: "HTTPS", what: "web inside TLS" },
+    { port: 445, name: "SMB", what: "Windows file shares" },
+    { port: 514, name: "Syslog", what: "log forwarding" },
+    { port: 636, name: "LDAPS", what: "directory lookups inside TLS" },
+    { port: 3389, name: "RDP", what: "remote desktop" },
+  ];
+  const SEC_ATTACKS = [
+    { name: "Phishing", make: (r, n) => "An email styled like the bank asks " + n + " to confirm a password on a lookalike site." },
+    { name: "Vishing", make: (r, n) => "A caller claiming to be IT support asks " + n + " to read out a one time code over the phone." },
+    { name: "Smishing", make: (r, n) => "A text message tells " + n + " a parcel is held and links to a page asking for card details." },
+    { name: "Tailgating", make: (r, n) => "A stranger carrying boxes follows " + n + " through the badge door without badging in." },
+    { name: "Credential stuffing", make: (r, n) => "Logins for thousands of accounts arrive using email and password pairs leaked from another site." },
+    { name: "Password spraying", make: (r, n) => "Two common passwords are tried once against every account in the company, then the attempts stop." },
+    { name: "Brute force", make: (r, n) => "One account gets tens of thousands of password attempts in a row until lockout fires." },
+    { name: "SQL injection", make: (r, n) => "The web log shows a login attempt with ' OR 1=1 -- typed into the username field." },
+    { name: "Cross-site scripting", make: (r, n) => "A product review saved with a script tag in it runs code in every later visitor's browser." },
+    { name: "An on-path attack", make: (r, n) => "A rogue access point named like the office Wi-Fi sits between " + n + " and the real network, reading traffic." },
+    { name: "Ransomware", make: (r, n) => "Every file share is suddenly encrypted and a note demands payment for the key." },
+    { name: "An insider threat", make: (r, n) => "The week before resigning, " + n + " exports the full customer list to a personal drive." },
+    { name: "Typosquatting", make: (r, n) => "Staff keep landing on a domain one letter off from the company's, which serves a login page." },
+    { name: "A watering hole attack", make: (r, n) => "A trade news site the whole team reads every morning starts serving malware to visitors." },
+  ];
+  const SEC_CIA = [
+    { hit: "Confidentiality", make: (r, n) => "A misconfigured bucket leaves customer records readable by anyone with the link." },
+    { hit: "Confidentiality", make: (r, n) => n + " emails a salary spreadsheet to the wrong distribution list." },
+    { hit: "Integrity", make: (r, n) => "An attacker edits invoice records so payments route to a different account number." },
+    { hit: "Integrity", make: (r, n) => "A sensor feed is tampered with so the dashboard shows normal readings during a fault." },
+    { hit: "Availability", make: (r, n) => "A flood of traffic takes the ordering site down for the afternoon." },
+    { hit: "Availability", make: (r, n) => "Ransomware encrypts the file server and work stops until restore." },
+    { hit: "Non-repudiation", make: (r, n) => n + " denies sending an approval, and nothing proves the message came from them." },
+  ];
+  const SEC_CRYPTO = [
+    { name: "AES", what: "a symmetric block cipher: one shared key encrypts data at rest and in motion, fast" },
+    { name: "RSA", what: "an asymmetric cipher: the public key encrypts what only the private key can read" },
+    { name: "ECC", what: "asymmetric cryptography that matches RSA strength with far shorter keys, fit for phones and smart cards" },
+    { name: "SHA-256", what: "a hash: a one way fingerprint of data; it cannot be decrypted because nothing was encrypted" },
+    { name: "HMAC", what: "a keyed hash: proves a message is intact and came from someone holding the shared key" },
+    { name: "A digital signature", what: "a hash of the message encrypted with the sender's private key: authorship plus integrity" },
+    { name: "TLS", what: "the protocol that opens with an asymmetric handshake, then encrypts the session symmetrically" },
+    { name: "Salting", what: "random data added to each password before hashing, so equal passwords store different hashes" },
+    { name: "Key stretching", what: "running the hash thousands of rounds so every password guess costs real time" },
+    { name: "Full disk encryption", what: "protection for data at rest, so a lost laptop is a lost brick instead of a breach" },
+  ];
+  const SECURITY = [
+    { id: "ports", topic: "Ports and protocols", recap: "The IP address finds the machine; the port finds the service. Know the common ports and each clear text protocol's secure replacement.",
+      make(r, t) {
+        const kind = r.int(0, 2);
+        if (kind === 0) { const p = r.pick(PORTS); return numeric("Which port does " + p.name + " (" + p.what + ") use by default?", p.port, p.name + " listens on " + p.port + ".", 0, { meta: { gen: "ports", ops: 1, t } }); }
+        if (kind === 1) { const p = r.pick(PORTS); const o = textOptions(r, p.name, PORTS.map((x) => x.name), t >= 6 ? 5 : 4); return mcq("A scan finds port " + p.port + " open. Which service is that, by default?", o.options, o.answer, "Port " + p.port + " is " + p.name + ": " + p.what + ".", { meta: { gen: "ports", ops: 1, t } }); }
+        const q = r.pick(PORTS.filter((x) => x.secure));
+        const o2 = textOptions(r, q.secure, ["SFTP on 22", "SSH on 22", "HTTPS on 443", "LDAPS on 636", "SNMP on 161", "RDP on 3389", "Syslog on 514"], 4);
+        return mcq("An audit finds " + q.name + " in use (" + q.what + "). What replaces it?", o2.options, o2.answer, q.name + " sends data in the clear. The fix is " + q.secure + ".", { meta: { gen: "ports", ops: 1, t } });
+      } },
+    { id: "subnet-hosts", topic: "Subnet sizes", recap: "Usable hosts are 2 to the host bits, minus 2 for network and broadcast. To fit N devices, find the smallest power of two over N plus 2.",
+      make(r, t) {
+        if (r() < 0.5) { const p = r.int(20, 30); const ans = Math.pow(2, 32 - p) - 2; return numeric("How many usable host addresses does a /" + p + " subnet have?", ans, "32 minus " + p + " leaves " + (32 - p) + " host bits: 2^" + (32 - p) + " minus 2 = " + fmt(ans) + ".", 0, { meta: { gen: "subnet-hosts", ops: 2, t } }); }
+        const need = r.pick([20, 40, 60, 100, 200, 400, 900, 1800]);
+        let h = 2; while (Math.pow(2, h) - 2 < need) h++;
+        return numeric("A site needs " + need + " device addresses on one subnet. What is the smallest prefix that fits them? (Answer the number after the slash.)", 32 - h, "2^" + h + " minus 2 = " + fmt(Math.pow(2, h) - 2) + " hosts is the first size that fits " + need + ", so /" + (32 - h) + ".", 0, { meta: { gen: "subnet-hosts", ops: 2, t } });
+      } },
+    { id: "subnet-net", topic: "Which network am I on", recap: "AND the address with the mask: the last octet snaps down to a multiple of the block size, 2 to the (32 minus prefix).",
+      make(r, t) {
+        const p = r.pick([25, 26, 27, 28, 29, 30]); const block = Math.pow(2, 32 - p);
+        const d = r.int(1, 254); const net = Math.floor(d / block) * block;
+        const base = "10." + r.int(0, 20) + "." + r.int(0, 50) + ".";
+        const right = base + net;
+        const pool = [right, base + (net + block), base + Math.max(0, net - block), base + d, base + Math.max(0, net - 1)]
+          .filter((x, i, a) => a.indexOf(x) === i && Number(x.split(".")[3]) <= 255);
+        const o = textOptions(r, right, pool, Math.min(4, pool.length));
+        return mcq("Which network is the host " + base + d + "/" + p + " on?", o.options, o.answer,
+          "The block size at /" + p + " is " + block + ". " + d + " snaps down to " + net + ", so the network is " + right + "/" + p + ".", { meta: { gen: "subnet-net", ops: 2, t } });
+      } },
+    { id: "keys", topic: "Counting keys", recap: "Symmetric: every pair shares one key, n times (n minus 1) over 2. Asymmetric: everyone holds one pair, 2n keys in all.",
+      make(r, t) {
+        const n = r.int(4, 10 + t * 3);
+        if (r() < 0.5) return numeric("A team of " + n + " people wants every pair to share its own symmetric key. How many keys is that?", n * (n - 1) / 2, n + " x " + (n - 1) + " / 2 = " + fmt(n * (n - 1) / 2) + ". This is why symmetric keys alone do not scale.", 0, { meta: { gen: "keys", ops: 2, t } });
+        return numeric("The same " + n + " people switch to asymmetric key pairs. How many keys exist in total?", 2 * n, "One pair each: " + n + " x 2 = " + fmt(2 * n) + " keys, and a new person adds just one pair, not " + n + " new secrets.", 0, { meta: { gen: "keys", ops: 1, t } });
+      } },
+    { id: "risk", topic: "Risk math", recap: "SLE is asset value times exposure factor. ALE is SLE times how often a year it happens. A control is worth buying when it saves more ALE than it costs.",
+      make(r, t) {
+        const AV = r.int(2, 40) * 5000; const EF = r.pick([10, 20, 25, 40, 50, 75]); const ARO = r.pick([0.1, 0.2, 0.25, 0.5, 1, 2, 4]);
+        const SLE = AV * EF / 100; const ALE = round(SLE * ARO, 0);
+        if (t >= 5 && r() < 0.5) {
+          const cost = Math.round(ALE * r.step(0.3, 1.5, 0.1)); const red = r.pick([50, 75, 80, 90]);
+          const save = Math.round(ALE * red / 100 - cost);
+          return numeric("A risk's ALE is " + money(ALE) + " a year. A control costs " + money(cost) + " a year and cuts the risk by " + red + "%. How many dollars a year does the control save? (Negative means it costs more than it saves.)", save,
+            "Risk removed: " + money(ALE * red / 100) + ". Minus the control's " + money(cost) + " leaves " + money(save) + " a year.", 1, { meta: { gen: "risk", ops: 3, t } });
+        }
+        return numeric("An asset worth " + money(AV) + " would lose " + EF + "% of its value in one incident, expected " + fmt(ARO) + " times a year. What is the ALE in dollars?", ALE,
+          "SLE = " + money(AV) + " x " + EF + "% = " + money(SLE) + ". ALE = " + money(SLE) + " x " + fmt(ARO) + " = " + money(ALE) + ".", 1, { meta: { gen: "risk", ops: 2, t } });
+      } },
+    { id: "backup", topic: "Backup restores", recap: "Full plus incrementals restores the full and every incremental since, in order. Full plus differentials restores the full and only the latest differential.",
+      make(r, t) {
+        const k = r.int(1, 5); const day = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][k];
+        if (r() < 0.5) return numeric("Full backup Sunday night, incremental every night after. The disk dies " + day + " afternoon. How many backup sets does the restore need?", 1 + k,
+          "The Sunday full plus the " + k + " incremental" + (k === 1 ? "" : "s") + " since, restored in order: " + (1 + k) + " sets.", 0, { meta: { gen: "backup", ops: 2, t } });
+        return numeric("Full backup Sunday night, differential every night after. The disk dies " + day + " afternoon. How many backup sets does the restore need?", 2,
+          "The Sunday full plus only the latest differential: 2 sets, whatever the day. Differentials grow bigger; incrementals multiply in number.", 0, { meta: { gen: "backup", ops: 1, t } });
+      } },
+    { id: "raid", topic: "RAID capacity", recap: "RAID 0 stripes everything and survives nothing. RAID 1 mirrors to one disk's worth. RAID 5 gives one disk to parity, RAID 6 two. RAID 10 mirrors a stripe: half.",
+      make(r, t) {
+        const s = r.pick([1, 2, 4, 8]);
+        const v = r.pick([
+          { l: "0", n: r.int(2, 6), f: (n) => n * s, why: (n) => "RAID 0 stripes with no redundancy: " + n + " x " + s + " TB, and one failed disk loses it all." },
+          { l: "1", n: 2, f: () => s, why: () => "RAID 1 mirrors: one disk's worth, " + s + " TB." },
+          { l: "5", n: r.int(3, 8), f: (n) => (n - 1) * s, why: (n) => "RAID 5 gives one disk to parity: (" + n + " minus 1) x " + s + " TB, and survives one failure." },
+          { l: "6", n: r.int(4, 8), f: (n) => (n - 2) * s, why: (n) => "RAID 6 gives two disks to parity: (" + n + " minus 2) x " + s + " TB, and survives two failures." },
+          { l: "10", n: r.pick([4, 6, 8]), f: (n) => n * s / 2, why: (n) => "RAID 10 mirrors a stripe: half of " + n + " x " + s + " TB." },
+        ]);
+        return numeric("An array holds " + v.n + " disks of " + s + " TB each in RAID " + v.l + ". How many TB are usable?", v.f(v.n), v.why(v.n), 0, { meta: { gen: "raid", ops: 2, t } });
+      } },
+    { id: "uptime", topic: "Nines of uptime", recap: "Allowed downtime a year is (100 minus the promise) percent of 525,600 minutes.",
+      make(r, t) {
+        const nines = r.pick([99, 99.5, 99.9, 99.95, 99.99]);
+        const ans = round((100 - nines) / 100 * 525600, 1);
+        return numeric("An SLA promises " + fmt(nines) + "% uptime. How many minutes of downtime a year does that allow? (One decimal.)", ans,
+          "(100 minus " + fmt(nines) + ")% of 525,600 minutes in a year = " + fmt(ans) + " minutes.", 0.2, { meta: { gen: "uptime", ops: 2, t } });
+      } },
+    { id: "lockout", topic: "Login math", recap: "Spraying tries a few passwords against many accounts to stay under lockout. The log shows the same small failure count on every account, then silence.",
+      make(r, t) {
+        const acc = r.int(20, 50 + t * 25); const k = r.int(2, 5);
+        if (r() < 0.5) return numeric("Lockout triggers at " + (k + 1) + " failures. An attacker sprays " + k + " passwords against each of " + acc + " accounts. How many failed logins land in the log, with no account locked?", acc * k,
+          acc + " x " + k + " = " + fmt(acc * k) + " failures, every account one short of lockout. Volume without lockouts is the spraying signature.", 0, { meta: { gen: "lockout", ops: 1, t } });
+        const o = textOptions(r, "Password spraying", SEC_ATTACKS.map((a) => a.name), 4);
+        return mcq("The log shows exactly " + k + " failed logins for every one of " + acc + " accounts in one hour, then nothing. Which attack fits?", o.options, o.answer,
+          "A few tries per account across many accounts, tuned to stay under lockout: password spraying.", { meta: { gen: "lockout", ops: 1, t } });
+      } },
+    { id: "crypto-id", topic: "Naming the cryptography", recap: "Symmetric shares one key, asymmetric splits public from private, a hash fingerprints, a signature is a hash signed with a private key.",
+      make(r, t) {
+        const c = r.pick(SEC_CRYPTO);
+        const o = textOptions(r, c.name, SEC_CRYPTO.map((x) => x.name), t >= 6 ? 5 : 4);
+        return mcq("Which is this: " + c.what + "?", o.options, o.answer, c.name + " is " + c.what + ".", { meta: { gen: "crypto-id", ops: 1, t } });
+      } },
+    { id: "attack-id", topic: "Naming the attack", recap: "Name the pattern from how it arrives and what it touches: the channel, the target and the volume give it away.",
+      make(r, t) {
+        const a = r.pick(SEC_ATTACKS);
+        const o = textOptions(r, a.name, SEC_ATTACKS.map((x) => x.name), t >= 6 ? 5 : 4);
+        return mcq(a.make(r, r.pick(NAMES)) + " Which attack is this?", o.options, o.answer,
+          "This is " + a.name.toLowerCase().replace(/^an? /, "") + ". Channel, target and volume are how you tell the lookalikes apart.", { meta: { gen: "attack-id", ops: 1, t } });
+      } },
+    { id: "cia", topic: "What was hit", recap: "Confidentiality is who can see it, integrity is whether it is still true, availability is whether it is up. Non-repudiation is proof of who did it.",
+      make(r, t) {
+        const c = r.pick(SEC_CIA);
+        const o = textOptions(r, c.hit, ["Confidentiality", "Integrity", "Availability", "Non-repudiation"], 4);
+        return mcq(c.make(r, r.pick(NAMES)) + " Which property took the hit?", o.options, o.answer,
+          c.hit + " is the property in question here. Name the property first; the right control follows from it.", { meta: { gen: "cia", ops: 1, t } });
+      } },
+    { id: "response", topic: "Response order", recap: "Incident response runs preparation, detection, containment, eradication, recovery, lessons learned. Evidence is collected most volatile first.",
+      make(r, t) {
+        const v = r.pick([
+          { prompt: "Put the incident response steps in order.", items: ["Preparation", "Detection and analysis", "Containment", "Eradication", "Recovery", "Lessons learned"], why: "Contain before you eradicate, recover before you write it up, and always write it up." },
+          { prompt: "Order these from most volatile to least, the order evidence is collected.", items: ["CPU registers and cache", "RAM and running processes", "Disk", "Backups and archives"], why: "Order of volatility: what powering off would destroy gets collected first." },
+          { prompt: "Put the account lifecycle in order.", items: ["Provision the account", "Assign least privilege", "Review access regularly", "Disable on departure", "Delete after retention"], why: "Least privilege at creation, reviews through its life, disabled before deleted." },
+        ]);
+        const k = clamp(4 + Math.floor(t / 4), 4, v.items.length);
+        return order(v.prompt, v.items.slice(0, k), v.why, { meta: { gen: "response", ops: k, t } });
+      } },
+    { id: "exception-write", topic: "Risk in writing", recap: "A real risk exception names the system, the risk accepted, a compensating control, an owner and an expiry date.",
+      make(r, t) {
+        const sys = r.pick(["the warehouse scanner server", "a lab machine on an old Windows build", "the print server", "the plant's time clock terminal", "a vendor's VPN account"]);
+        const checks = [has("^system:", "System:", "im"), has("^risk:", "Risk:", "im"), has("^compensating control:", "Compensating control:", "im"), has("^owner:", "Owner:", "im"), has("^expires:.*\\d", "Expires: with a date", "im")];
+        if (t >= 6) checks.push(has("^review:", "Review:", "im"));
+        checks.push(words(25, 120 + t * 10));
+        return write("Patching breaks " + sys + " and the business needs it running. Write the risk exception. Use lines starting with System:, Risk:, Compensating control:, Owner: and Expires:" + (t >= 6 ? ", plus Review:." : "."), checks,
+          "System: " + sys + "\nRisk: stays on an unpatched build with a known remote exploit.\nCompensating control: moved to its own VLAN, reachable only from two named hosts.\nOwner: operations lead.\n" + (t >= 6 ? "Review: 30 days, with the network lead.\n" : "") + "Expires: 90 days, then patch or replace.",
+          "An exception without an owner and an expiry is a permanent hole with paperwork.", { meta: { gen: "exception-write", ops: checks.length, t } });
+      } },
+  ];
+
+  /* =================================================================
      Subjects, Master courses, practice, projects and scheduling.
      ================================================================= */
   const SUBJECTS = [
@@ -1048,6 +1234,7 @@
     { id: "sheets", label: "Spreadsheets", expert: "sheets-expert", expertSkill: "Spreadsheet modeling", track: "quant", gens: SHEETS },
     { id: "money", label: "Money", expert: "money-expert", expertSkill: "Financial planning", track: "money", gens: MONEY },
     { id: "thinking", label: "Clear thinking", expert: "thinking-expert", expertSkill: "Decision making", track: "thinking", gens: THINKING },
+    { id: "security", label: "Security+", expert: "secplus-exam", expertSkill: "Security+", track: "security", gens: SECURITY },
   ];
   const subjectById = (id) => SUBJECTS.find((s) => s.id === id) || null;
   const subjectOfCourse = (cid) => {
@@ -1056,6 +1243,7 @@
     if (id === "core-js" || /^js-/.test(id)) return "js";
     if (id === "web-pages" || /^web-/.test(id)) return "web";
     if (id === "site-design" || /^design-/.test(id)) return "design";
+    if (/^secplus(-|$)/.test(id)) return "security";
     for (const s of ["seo", "writing", "math", "sheets", "money", "thinking"]) if (id === s || id.indexOf(s + "-") === 0) return s;
     return null;
   };
@@ -1136,6 +1324,7 @@
     sheets: { what: "a spreadsheet that tracks something you care about", parts: ["An inputs area separate from calculations", "A SUMIFS or pivot summary", "Data validation on entry cells", "A check cell that flags errors", "A chart with a finding as its title", "A cover sheet with update steps", "A what if scenario"] },
     money: { what: "a personal money plan for an example household (invented numbers)", parts: ["Monthly budget that balances to zero", "Emergency fund target and date", "Debt payoff order with reasons", "Savings goal with the monthly amount", "An investment policy in general terms", "Insurance gaps to check", "A review date"] },
     thinking: { what: "a decision memo for a real choice you face", parts: ["Decision and deadline", "At least three options", "Base rate from similar cases", "Probabilities for key outcomes", "A premortem", "What would change your mind", "A date to review the outcome"] },
+    security: { what: "a security baseline for an example ten person office (invented details)", parts: ["An asset list with an owner per asset", "Password and MFA rules", "A patching cadence with a named day", "A backup plan with a tested restore", "Least privilege: who reaches what", "An incident contact card", "A review date within 90 days"] },
   };
   const project = (sid, t, seed) => {
     const S = subjectById(sid); const B = BRIEFS[sid]; if (!S || !B) return null;

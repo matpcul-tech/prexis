@@ -2473,8 +2473,12 @@ Respond with ONLY valid JSON, no fences: {"variants":[{"i":0,"step":{...}}]}`,
   useEffect(() => {
     let live = true;
     setDraftUrl("");
-    if (screen === "lesson" && step && step.type === "draft" && step.starter && DRAFT) {
-      DRAFT.starterUrl(step.starter).then((u) => { if (live) setDraftUrl(u); }).catch((e) => { if (live) setDraftMsg("Could not build the starter link in this browser (" + (e && e.message ? e.message : e) + "). Use the self check below."); });
+    if (screen === "lesson" && step && step.type === "draft" && DRAFT) {
+      if (step.kind === "asset") {
+        setDraftUrl(DRAFT.SD_URL + (step.app === "editor" ? "" : "asset.html"));
+      } else if (step.starter) {
+        DRAFT.starterUrl(step.starter).then((u) => { if (live) setDraftUrl(u); }).catch((e) => { if (live) setDraftMsg("Could not build the starter link in this browser (" + (e && e.message ? e.message : e) + "). Use the self check below."); });
+      }
     }
     return () => { live = false; };
   }, [screen, idx, lesson]);
@@ -2564,18 +2568,19 @@ Respond with ONLY valid JSON, no fences: {"variants":[{"i":0,"step":{...}}]}`,
     if (self) { setDraftSub(null); setDraftResults(null); }
     const key = draftKey();
     const prev = drafts[key];
-    // a self check never replaces a real drawing saved earlier
-    if (self && prev && prev.drawing) return;
+    // a self check never replaces a real drawing or model result saved earlier
+    if (self && prev && (prev.drawing || prev.via === "file" || prev.via === "link")) return;
     const entry = {
       savedAt: new Date().toISOString(),
       courseId: lessonSource && lessonSource.courseId !== undefined ? lessonSource.courseId : null,
       title: lesson ? lesson.title : "",
       prompt: step.prompt || "",
       stamp: step.stamp || "",
+      kind: step.kind || null,
       via: self ? "self" : sub.via,
       checks: res.map((r) => ({ label: r.label, pass: !!r.pass })),
-      stats: sub ? DRAFT.stats(sub.drawing) : null,
-      drawing: sub ? DRAFT.compact(sub.drawing) : null,
+      stats: sub ? (sub.glb ? DRAFT.glbStats(sub.glb) : DRAFT.stats(sub.drawing)) : null,
+      drawing: sub && sub.drawing ? DRAFT.compact(sub.drawing) : null,
     };
     const saved = await persistDrafts({ ...drafts, [key]: entry });
     if (!saved) setDraftMsg("Passed, but this browser has no storage room left, so the drawing is not in My prints. Keep your .sdraft file.");
@@ -2592,19 +2597,39 @@ Respond with ONLY valid JSON, no fences: {"variants":[{"i":0,"step":{...}}]}`,
     if (res.length > 0 && res.every((r) => r.pass)) passDraft(sub, res, stepGain(), false);
     else { feedback("wrong"); setRetries((r) => r + 1); }
   };
+  /* Asset steps bring back a .glb. The bytes are read, checked and dropped:
+     only the results and a stats line are kept. */
+  const submitGlb = (buf) => {
+    if (!DRAFT || checked) return;
+    setDraftMsg("");
+    let sub;
+    try { sub = DRAFT.readGlbSubmission(buf); }
+    catch (e) { setDraftSub(null); setDraftResults(null); setDraftMsg(e && e.message ? e.message : String(e)); return; }
+    const res = DRAFT.runGlbChecks(sub.glb, step, draftConfirm);
+    setDraftSub({ glb: sub.glb, via: sub.via });
+    setDraftResults(res);
+    if (res.length > 0 && res.every((r) => r.pass)) passDraft(sub, res, stepGain(), false);
+    else { feedback("wrong"); setRetries((r) => r + 1); }
+  };
   /* Ticking a self check re-grades the drawing already brought back, so
      the learner does not have to drop the same file twice. */
   const toggleDraftConfirm = (label, on) => {
     const next = { ...draftConfirm, [label]: on };
     setDraftConfirm(next);
     if (draftSub && !checked && DRAFT) {
-      const res = DRAFT.runChecks(draftSub.drawing, step, next);
+      const res = draftSub.glb ? DRAFT.runGlbChecks(draftSub.glb, step, next) : DRAFT.runChecks(draftSub.drawing, step, next);
       setDraftResults(res);
       if (res.length > 0 && res.every((r) => r.pass)) passDraft(draftSub, res, stepGain(), false);
     }
   };
   const draftFile = async (file) => {
     if (!file) return;
+    if (step.kind === "asset" || /\.glb$/i.test(file.name || "")) {
+      if (file.size > 64000000) { setDraftMsg("That file is over 64 MB. Finish the model in Sovereign Asset first; a finished piece is far smaller."); return; }
+      try { submitGlb(await file.arrayBuffer()); }
+      catch (e) { setDraftMsg("Could not read that file."); }
+      return;
+    }
     if (file.size > 2000000) { setDraftMsg("That file is over 2 MB, too big to keep in Prexis. Remove placed images in Sovereign Draft and save a copy again."); return; }
     try { submitDraft(await file.text()); }
     catch (e) { setDraftMsg("Could not read that file."); }
@@ -3474,12 +3499,15 @@ Respond with ONLY valid JSON: {"note":"..."}`,
                     <p style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.4, margin: "4px 0 0" }}>{d.prompt}</p>
                     {d.drawing && DRAFT ? (
                       <div className="draft-preview" style={{ marginTop: 8, color: "var(--ink)" }} dangerouslySetInnerHTML={{ __html: DRAFT.previewSVG(d.drawing, d.stamp) }} />
+                    ) : d.kind === "asset" && d.via !== "self" ? (
+                      <p style={{ fontSize: 13, color: "var(--pencil)", margin: "8px 0 0" }}>A finished model passed here. Models are too big to keep, so only the result is saved; the .glb stays with you.</p>
                     ) : (
                       <p style={{ fontSize: 13, color: "var(--pencil)", margin: "8px 0 0" }}>Self checked. No drawing was brought back, so there is nothing to show.</p>
                     )}
                     <p className="mono" style={{ fontSize: 11, color: "var(--pencil)", margin: "6px 0 0", lineHeight: 1.5 }}>
                       {(d.savedAt || "").slice(0, 10)} · {d.via === "self" ? "SELF CHECK" : "CHECKED " + passed + "/" + (d.checks || []).length}
-                      {d.stats ? " · " + d.stats.entities + " OBJECTS · " + d.stats.solids + " SOLID" + (d.stats.solids === 1 ? "" : "S") : ""}
+                      {d.stats && d.stats.entities != null ? " · " + d.stats.entities + " OBJECTS · " + d.stats.solids + " SOLID" + (d.stats.solids === 1 ? "" : "S") : ""}
+                      {d.stats && d.stats.triangles != null ? " · " + d.stats.triangles.toLocaleString("en-US") + " TRIANGLES · " + d.stats.materials + " MATERIAL" + (d.stats.materials === 1 ? "" : "S") : ""}
                     </p>
                     {d.drawing && (
                       <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
@@ -3840,7 +3868,7 @@ Respond with ONLY valid JSON: {"note":"..."}`,
 
             {step.type === "draft" && (
               <div style={{ overflowWrap: "anywhere" }} data-draft-step="1">
-                <p className="kicker" style={{ marginTop: 4 }}>DRAFT · YOUR PRINT</p>
+                <p className="kicker" style={{ marginTop: 4 }}>{step.kind === "asset" ? "ASSET · YOUR MODEL" : "DRAFT · YOUR PRINT"}</p>
                 <h2 style={{ fontWeight: 700, fontSize: 20, lineHeight: 1.35, margin: "10px 0 0" }}>{step.prompt}</h2>
                 {step.body && <p style={{ fontSize: 15, lineHeight: 1.55, margin: "10px 0 0" }}>{step.body}</p>}
                 <p className="kicker" style={{ marginTop: 16 }}>TASKS</p>
@@ -3852,18 +3880,20 @@ Respond with ONLY valid JSON: {"note":"..."}`,
                     {draftUrl ? (
                       <a className="primary" href={draftUrl} target="_blank" rel="noopener" data-starter="1"
                         style={{ display: "block", textAlign: "center", textDecoration: "none", marginTop: 18, boxSizing: "border-box" }}>
-                        Open the starter in Sovereign Draft
+                        {step.kind === "asset" ? (step.app === "editor" ? "Open Sovereign Draft" : "Open Sovereign Asset") : "Open the starter in Sovereign Draft"}
                       </a>
                     ) : (
                       <button className="primary" disabled style={{ marginTop: 18 }}>Preparing the starter</button>
                     )}
                     <p style={{ fontSize: 12.5, color: "var(--pencil)", lineHeight: 1.5, marginTop: 8 }}>
-                      Opens a new tab with this lesson's starter drawing. Draw there, then come back to this tab. Sovereign Draft is free and needs no account.
+                      {step.kind === "asset"
+                        ? "Opens a new tab. Work there, then come back to this tab with the downloaded .glb. It is free, runs on your device and uploads nothing."
+                        : "Opens a new tab with this lesson's starter drawing. Draw there, then come back to this tab. Sovereign Draft is free and needs no account."}
                     </p>
                     {(step.checks || []).some((c) => c.confirm) && (
                       <div className="card" data-draft-confirm="1" style={{ marginTop: 14, padding: "12px 14px", boxShadow: "none" }}>
                         <p className="kicker" style={{ margin: 0 }}>YOU CHECK THIS PART</p>
-                        <p style={{ fontSize: 12.5, color: "var(--pencil)", lineHeight: 1.5, margin: "4px 0 0" }}>The drawing file cannot show these, so tick them yourself once they are true.</p>
+                        <p style={{ fontSize: 12.5, color: "var(--pencil)", lineHeight: 1.5, margin: "4px 0 0" }}>{step.kind === "asset" ? "The model file cannot show these, so tick them yourself once they are true." : "The drawing file cannot show these, so tick them yourself once they are true."}</p>
                         {(step.checks || []).filter((c) => c.confirm).map((c, i) => (
                           <label key={i} style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 8, fontSize: 14, lineHeight: 1.45 }}>
                             <input type="checkbox" checked={!!draftConfirm[c.label]} onChange={(e) => toggleDraftConfirm(c.label, e.target.checked)} style={{ marginTop: 3 }} />
@@ -3875,15 +3905,18 @@ Respond with ONLY valid JSON: {"note":"..."}`,
                     <div className="card" data-dropzone="1" style={{ marginTop: 14, padding: "12px 14px", boxShadow: "none", borderStyle: "dashed" }}
                       onDragOver={(e) => { e.preventDefault(); }}
                       onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) draftFile(f); }}>
-                      <p className="kicker" style={{ margin: 0 }}>BRING YOUR DRAWING BACK</p>
+                      <p className="kicker" style={{ margin: 0 }}>{step.kind === "asset" ? "BRING YOUR MODEL BACK" : "BRING YOUR DRAWING BACK"}</p>
                       <p style={{ fontSize: 13.5, lineHeight: 1.5, margin: "6px 0 0" }}>
-                        In Sovereign Draft open the Menu and tap Save a copy. Drop the .sdraft file here, or choose it.
+                        {step.kind === "asset"
+                          ? "When the finish is done, press Download GLB. Drop the .glb file here, or choose it. The file is read on this device and not kept."
+                          : "In Sovereign Draft open the Menu and tap Save a copy. Drop the .sdraft file here, or choose it."}
                       </p>
                       <label className="ghost" style={{ display: "block", textAlign: "center", marginTop: 10, padding: "10px 12px", cursor: "pointer" }}>
-                        CHOOSE .SDRAFT FILE
-                        <input type="file" accept=".sdraft,.json,application/json" data-draft-file="1" style={{ display: "none" }}
+                        {step.kind === "asset" ? "CHOOSE .GLB FILE" : "CHOOSE .SDRAFT FILE"}
+                        <input type="file" accept={step.kind === "asset" ? ".glb,model/gltf-binary" : ".sdraft,.json,application/json"} data-draft-file="1" style={{ display: "none" }}
                           onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; draftFile(f); }} />
                       </label>
+                      {step.kind !== "asset" && (<div>
                       <p style={{ fontSize: 13.5, lineHeight: 1.5, margin: "12px 0 0" }}>Or tap Menu, Copy share link, and paste it here:</p>
                       <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
                         <input type="url" inputMode="url" value={draftInput} onChange={(e) => setDraftInput(e.target.value)} aria-label="Sovereign Draft share link"
@@ -3891,11 +3924,24 @@ Respond with ONLY valid JSON: {"note":"..."}`,
                           style={{ flex: 1, minWidth: 0, background: "var(--paper-2)", border: "1.5px solid var(--box)", borderRadius: 6, padding: "8px 10px", fontSize: 14 }} />
                         <button className="ghost" style={{ padding: "8px 12px" }} disabled={!draftInput.trim()} onClick={() => submitDraft(draftInput)}>CHECK</button>
                       </div>
+                      </div>)}
                     </div>
                   </div>
                 )}
                 {draftMsg && <p role="alert" style={{ fontSize: 13.5, color: "var(--margin)", lineHeight: 1.5, marginTop: 12 }}>{draftMsg}</p>}
-                {draftSub && DRAFT && (
+                {draftSub && DRAFT && draftSub.glb && (
+                  <div style={{ marginTop: 14 }}>
+                    <p className="kicker" style={{ margin: 0 }}>YOUR MODEL</p>
+                    <p className="mono" style={{ fontSize: 11, color: "var(--pencil)", margin: "6px 0 0", lineHeight: 1.6 }}>
+                      {(() => {
+                        const st = DRAFT.glbStats(draftSub.glb);
+                        const dims = st.size ? st.size.map((v) => (Math.round(v * 100) / 100)).join(" x ") + " M · " : "";
+                        return st.triangles.toLocaleString("en-US") + " TRIANGLES · " + st.materials + " MATERIAL" + (st.materials === 1 ? "" : "S") + " · " + st.images + " TEXTURE" + (st.images === 1 ? "" : "S") + " · " + dims + "FROM FILE";
+                      })()}
+                    </p>
+                  </div>
+                )}
+                {draftSub && DRAFT && !draftSub.glb && (
                   <div style={{ marginTop: 14 }}>
                     <p className="kicker" style={{ margin: 0 }}>YOUR DRAWING · {String(draftSub.drawing.name || "Untitled").toUpperCase().slice(0, 40)}</p>
                     <div className="card draft-preview" style={{ marginTop: 6, padding: 10, boxShadow: "none", color: "var(--ink)" }}
@@ -3920,11 +3966,11 @@ Respond with ONLY valid JSON: {"note":"..."}`,
                   <div>
                     <div style={{ marginTop: 16, padding: "14px 16px", borderRadius: 6, background: "var(--paper-2)", border: "1.5px solid var(--pen)" }}>
                       <p className="mono" style={{ fontSize: 13, fontWeight: 600, color: "var(--pen)" }}>
-                        {draftSub ? "✓ DRAWING CHECKED" : "✓ SELF CHECKED"}<span className="hi" style={{ marginLeft: 8, padding: "1px 6px" }}>+{lastGain} XP</span>
+                        {draftSub ? (draftSub.glb ? "✓ MODEL CHECKED" : "✓ DRAWING CHECKED") : "✓ SELF CHECKED"}<span className="hi" style={{ marginLeft: 8, padding: "1px 6px" }}>+{lastGain} XP</span>
                       </p>
                       <p style={{ marginTop: 6, fontSize: 14, lineHeight: 1.55 }}>{step.explain}</p>
                       <p className="mono" style={{ marginTop: 8, fontSize: 11, color: "var(--pencil)" }}>
-                        {draftSub ? "SAVED TO MY PRINTS ON THIS DEVICE" : "SELF CHECKS SAVE NO DRAWING. BRING THE FILE BACK NEXT TIME TO KEEP IT IN MY PRINTS"}
+                        {draftSub ? (draftSub.glb ? "RESULT SAVED TO MY PRINTS. THE MODEL FILE STAYS WITH YOU; PREXIS KEEPS ONLY THE CHECKS" : "SAVED TO MY PRINTS ON THIS DEVICE") : "SELF CHECKS SAVE NO DRAWING. BRING THE FILE BACK NEXT TIME TO KEEP IT IN MY PRINTS"}
                       </p>
                     </div>
                     <button onClick={advance} className="primary" style={{ marginTop: 14 }}>{idx + 1 >= lesson.steps.length ? "Finish" : "Continue"}</button>
@@ -3933,7 +3979,9 @@ Respond with ONLY valid JSON: {"note":"..."}`,
                   <div>
                     {draftResults && !draftResults.every((r) => r.pass) && (
                       <p className="mono" style={{ fontSize: 11, color: "var(--margin)", marginTop: 10, lineHeight: 1.5 }}>
-                        NOT YET. Fix the ✗ rows in Sovereign Draft, save a copy again and bring the new file back. A pass is still worth {stepGain()} XP.
+                        {step.kind === "asset"
+                          ? "NOT YET. Fix the ✗ rows, run the finish again and bring the new .glb back. A pass is still worth " + stepGain() + " XP."
+                          : "NOT YET. Fix the ✗ rows in Sovereign Draft, save a copy again and bring the new file back. A pass is still worth " + stepGain() + " XP."}
                       </p>
                     )}
                     {(step.howto || []).length > 0 && hintN === 0 && (

@@ -21,7 +21,7 @@ Open http://localhost:8765/. No build step, no account. React, Babel and mathjs 
 - `content.js`: the original curated curriculum (67 lessons, 9 courses)
 - `content_extra.js`: extra tracks (including the web ladder from `extra_web.py`) and course metadata (track, prereq, unlock, blurb), merged into the curriculum at load
 - `build_library.py` + `extra_*.py`: rebuild `content_extra.js` from source
-- `drafting.js`: the Drafting track's bridge to Sovereign Draft: opens a lesson's starter drawing through a share link, reads your .sdraft file or share link back, and checks the drawing data. Plain JavaScript, no dependencies
+- `drafting.js`: the Drafting and Game assets tracks' bridge to Sovereign Draft: opens a lesson's starter drawing through a share link, reads your .sdraft file or share link back, and checks the drawing data; for asset steps it reads a binary .glb and checks the model data. Plain JavaScript, no dependencies
 - `master.js`: Master levels, endless practice, project briefs and the SM-2 scheduler. Plain JavaScript, no dependencies, runs entirely in the browser
 - `app.patch`, `bootstrap.sh`, `AGENTS.md`: the agent authoring pipeline. `bootstrap.sh` regenerates `app.jsx` from git history plus `app.patch`; you only need it when changing the player through the patch.
 
@@ -73,6 +73,15 @@ Four courses follow a 10 week plan for the CompTIA Security+ SY0-701 exam, three
 
 None of the four is gated, so you can jump to the week you are on. Subnet, key count, backup and risk (SLE, ALE) problems re-roll with fresh numbers. Two output steps run real JavaScript (a subnet mask AND, a failed login counter). Every question is original to Prexis; none are copied from the exam. Source: `extra_security.py`.
 
+The track also has endless practice: every Security+ course carries Practice and Project buttons, and the drills (ports, subnet math, key counts, risk math, backup restores, RAID capacity, uptime math, login math, attack and crypto identification, response ordering, a written risk exception) generate fresh questions every run, with every answer computed by the generator that wrote the question. Finish the exam week course and **Master 1: Security+** unlocks, then Master 2 and up, generated sets that never end. The track's own exam plan calls for repeated timed practice; this is where it lives.
+
+### Drafting and game assets (Sovereign Draft)
+
+Two courses teach by making real files in [Sovereign Draft](https://sovereign-draft-one.vercel.app/), the free browser CAD, and bringing them back for grading.
+
+- **Drafting from scratch** (Beginner): line types, scale, sheets and views, then a 24 x 36 cabin from walls to a full numbered print set. Every lesson ends in a drawing; Prexis reads the .sdraft file and checks the drawing data itself.
+- **Game assets that ship** (Intermediate, after Drafting): read any 3D model like a print (triangles, draw calls, textures, meters), then finish real pieces in Sovereign Asset, the model finisher at /asset.html. Every lesson ends in a .glb you finished; Prexis reads the binary glTF and checks triangle budgets, texture sizes and formats, world size in meters, ground contact and LOD distance copies. Unit 1 (Read a model) is live; the finishing and game-contract units are next. The lesson numbers are measured from real files, committed as test fixtures.
+
 ### Master levels (learning never ends)
 
 After Expert, every subject keeps going: **Master 1, Master 2, Master 3** and on, with no ceiling. Master 1 opens when you finish the Expert course or reach 85% mastery in it; each next Master opens when you finish the one before or reach 90% mastery in that subject's Master work. Nothing here needs an API key or a network call: `master.js` builds each level on your device from a fixed seed, so a Master level is the same every time you open it and saved progress always maps to the same lessons.
@@ -109,7 +118,7 @@ All progress, preferences, mastery and the review deck persist locally. Sharing 
 
 ## Step types
 
-`concept` · `worked` · `mcq` · `numeric` · `order` · `output` (predict what code prints, and it actually runs) · `code` (write a function, graded by real tests) · `explore` (drag a variable, watch the curve) · `build` (grow My Site, graded from the rendered page, including measured contrast, sizes and element counts) · `write` (free text practice checked for length, sentence length, required and banned phrases, a real rewrite of the draft, and self checks, with a model answer) · `draft` (Drafting track only: draw in Sovereign Draft from the lesson's starter, bring the .sdraft file or share link back, and the drawing data is checked for line types, weights, sizes, scale, sheet, title block and views, and in the cabin lessons for walls, openings, dimensions, room names and areas, schedules, the 3D model, the section cut and the print set; passing drawings are saved to My prints)
+`concept` · `worked` · `mcq` · `numeric` · `order` · `output` (predict what code prints, and it actually runs) · `code` (write a function, graded by real tests) · `explore` (drag a variable, watch the curve) · `build` (grow My Site, graded from the rendered page, including measured contrast, sizes and element counts) · `write` (free text practice checked for length, sentence length, required and banned phrases, a real rewrite of the draft, and self checks, with a model answer) · `draft` (Drafting and Game assets tracks only: draw in Sovereign Draft from the lesson's starter, bring the .sdraft file or share link back, and the drawing data is checked for line types, weights, sizes, scale, sheet, title block and views, and in the cabin lessons for walls, openings, dimensions, room names and areas, schedules, the 3D model, the section cut and the print set; asset steps bring back a .glb instead and the model data is checked for triangles, materials, textures, meters, ground and LODs; passing results are saved to My prints)
 
 ## Agents
 
