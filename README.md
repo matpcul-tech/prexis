@@ -62,6 +62,17 @@ Every Beginner subject now climbs to Intermediate, Advanced and Expert, nine les
 - **Money that behaves** continues with **Money with a plan**, **Investing with eyes open** and **Planning the long game**. Every number is a labeled example, tax and account rules are described in general terms, and nothing is personal advice.
 - **Clear thinking** continues with **Arguments you can test**, **Reasoning under uncertainty** and **Judgment and decisions**: arguments and fallacies, base rates, Bayes, studies, forecasts, decision journals, systems and metrics. Numeric problems re-roll, and written steps (premortems, forecasts, decision memos) are checked for structure.
 
+### Security+ track (a 10 week exam plan)
+
+Four courses follow a 10 week plan for the CompTIA Security+ SY0-701 exam, three lessons a week, 30 lessons in all. Unit titles carry the week number, so the course list is the schedule.
+
+- **Networks, refreshed** (weeks 1 and 2): layers, addresses and subnets, ports, DNS, DHCP, NAT, switching, wireless, firewalls and VPNs
+- **Security+ 701: concepts and threats** (weeks 3 to 5): domain 1, then domain 2 (actors, social engineering, malware, vulnerabilities, attacks, mitigations)
+- **Security+ 701: architecture and operations** (weeks 6 to 8): domain 3, then domain 4 (hardening, assets, vulnerability management, monitoring, identity, incident response, log reading)
+- **Security+ 701: governance and exam week** (weeks 9 and 10): domain 5, two mixed review sets and an exam day plan
+
+None of the four is gated, so you can jump to the week you are on. Subnet, key count, backup and risk (SLE, ALE) problems re-roll with fresh numbers. Two output steps run real JavaScript (a subnet mask AND, a failed login counter). Every question is original to Prexis; none are copied from the exam. Source: `extra_security.py`.
+
 ### Master levels (learning never ends)
 
 After Expert, every subject keeps going: **Master 1, Master 2, Master 3** and on, with no ceiling. Master 1 opens when you finish the Expert course or reach 85% mastery in it; each next Master opens when you finish the one before or reach 90% mastery in that subject's Master work. Nothing here needs an API key or a network call: `master.js` builds each level on your device from a fixed seed, so a Master level is the same every time you open it and saved progress always maps to the same lessons.

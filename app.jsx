@@ -39,6 +39,7 @@ const TRACKS = [
   { id: "writing", label: "Writing" },
   { id: "money", label: "Money" },
   { id: "drafting", label: "Drafting" },
+  { id: "security", label: "Security+" },
 ];
 const LEVEL_RANK = { Beginner: 1, Intermediate: 2, Advanced: 3, Expert: 4, Master: 5 };
 const LEVELS = ["Beginner", "Intermediate", "Advanced", "Expert"];
