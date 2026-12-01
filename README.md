@@ -73,6 +73,8 @@ Four courses follow a 10 week plan for the CompTIA Security+ SY0-701 exam, three
 
 None of the four is gated, so you can jump to the week you are on. Subnet, key count, backup and risk (SLE, ALE) problems re-roll with fresh numbers. Two output steps run real JavaScript (a subnet mask AND, a failed login counter). Every question is original to Prexis; none are copied from the exam. Source: `extra_security.py`.
 
+The track also has endless practice: every Security+ course carries Practice and Project buttons, and the drills (ports, subnet math, key counts, risk math, backup restores, RAID capacity, uptime math, login math, attack and crypto identification, response ordering, a written risk exception) generate fresh questions every run, with every answer computed by the generator that wrote the question. Finish the exam week course and **Master 1: Security+** unlocks, then Master 2 and up, generated sets that never end. The track's own exam plan calls for repeated timed practice; this is where it lives.
+
 ### Drafting and game assets (Sovereign Draft)
 
 Two courses teach by making real files in [Sovereign Draft](https://sovereign-draft-one.vercel.app/), the free browser CAD, and bringing them back for grading.
